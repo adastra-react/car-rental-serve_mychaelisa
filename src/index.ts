@@ -1,0 +1,49 @@
+import path from 'path';
+import express from 'express';
+import cors from 'cors';
+import dotenv from 'dotenv';
+import { connectDB, getDBStatus } from './config/db';
+import { configureCloudinary, shouldUseCloudinary } from './config/cloudinary';
+import authRoutes from './routes/auth';
+import vehicleRoutes from './routes/vehicles';
+
+dotenv.config();
+
+const app = express();
+app.use(cors());
+app.use(express.json());
+
+// Connect to DB
+const mongoUri = process.env.MONGODB_URI;
+connectDB(mongoUri!).catch((err) => {
+  console.error('Failed to connect to DB:', err);
+  process.exit(1);
+});
+
+// Configure Cloudinary only when explicitly enabled; otherwise use local uploads for MVP.
+if (shouldUseCloudinary()) {
+  configureCloudinary(process.env.CLOUDINARY_CLOUD_NAME, process.env.CLOUDINARY_API_KEY, process.env.CLOUDINARY_API_SECRET);
+}
+
+app.use('/uploads', express.static(path.join(process.cwd(), 'uploads')));
+app.use('/auth', authRoutes);
+app.use('/vehicles', vehicleRoutes);
+
+app.get('/health', (_req, res) => {
+  res.json({
+    status: getDBStatus() === 'connected' ? 'ok' : 'degraded',
+    uptime: process.uptime(),
+    database: getDBStatus(),
+  });
+});
+
+// Basic error handler
+app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  console.error(err);
+  res.status(err.status || 500).json({ message: err.message || 'Internal Server Error' });
+});
+
+const port = Number(process.env.PORT) || 3000;
+app.listen(port, () => {
+  console.log(`Server listening on http://localhost:${port}`);
+});

@@ -1,0 +1,60 @@
+import mongoose, { Schema, Document } from 'mongoose';
+
+export type Role = 'Owner' | 'Renter' | 'Admin';
+export type LicenseStatus = 'pending' | 'verified' | 'rejected';
+
+export interface IUser extends Document {
+  email: string;
+  passwordHash: string;
+  role: Role;
+  name?: string;
+  phone?: string;
+  bio?: string;
+  license?: {
+    url: string;
+    public_id: string;
+    status: LicenseStatus;
+    rejectionReason?: string | null;
+    reviewedAt?: Date | null;
+  } | null;
+  documents?: Array<{
+    url: string;
+    public_id: string;
+    label?: string;
+  }>;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const UserSchema: Schema = new Schema(
+  {
+    email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    passwordHash: { type: String, required: true },
+    role: { type: String, enum: ['Owner', 'Renter', 'Admin'], default: 'Renter' },
+    name: { type: String },
+    phone: { type: String },
+    bio: { type: String },
+    license: {
+      url: String,
+      public_id: String,
+      status: {
+        type: String,
+        enum: ['pending', 'verified', 'rejected'],
+        default: 'pending',
+      },
+      rejectionReason: { type: String, default: null },
+      reviewedAt: { type: Date, default: null },
+    },
+    documents: [
+      {
+        url: String,
+        public_id: String,
+        label: String,
+      },
+    ],
+  },
+  { timestamps: true }
+);
+
+export const User = mongoose.model<IUser>('User', UserSchema);
+export default User;

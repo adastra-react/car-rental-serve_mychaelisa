@@ -5,6 +5,8 @@ import dotenv from 'dotenv';
 import { connectDB, getDBStatus } from './config/db';
 import { configureCloudinary, shouldUseCloudinary } from './config/cloudinary';
 import authRoutes from './routes/auth';
+import bookingRoutes from './routes/bookings';
+import notificationRoutes from './routes/notifications';
 import vehicleRoutes from './routes/vehicles';
 
 dotenv.config();
@@ -27,6 +29,8 @@ if (shouldUseCloudinary()) {
 
 app.use('/uploads', express.static(path.join(process.cwd(), 'uploads')));
 app.use('/auth', authRoutes);
+app.use('/bookings', bookingRoutes);
+app.use('/notifications', notificationRoutes);
 app.use('/vehicles', vehicleRoutes);
 
 app.get('/health', (_req, res) => {

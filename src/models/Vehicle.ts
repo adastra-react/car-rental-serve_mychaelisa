@@ -50,6 +50,8 @@ export interface IVehicle {
   status: ListingStatus;
   photos: IVehiclePhoto[];
   blockedDates: string[];
+  averageRating: number;
+  reviewCount: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -120,6 +122,8 @@ const VehicleSchema = new Schema<IVehicle>(
         message: 'Blocked dates must use the YYYY-MM-DD format',
       },
     },
+    averageRating: { type: Number, default: 0, min: 0, max: 5 },
+    reviewCount: { type: Number, default: 0, min: 0 },
   },
   { timestamps: true },
 );

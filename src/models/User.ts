@@ -28,6 +28,8 @@ export interface IUser extends Document {
     chatMessages: boolean;
     paymentAndClaims: boolean;
   };
+  averageRating?: number;
+  reviewCount?: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -67,6 +69,8 @@ const UserSchema: Schema = new Schema(
       chatMessages: { type: Boolean, default: true },
       paymentAndClaims: { type: Boolean, default: true },
     },
+    averageRating: { type: Number, default: 0, min: 0, max: 5 },
+    reviewCount: { type: Number, default: 0, min: 0 },
   },
   { timestamps: true }
 );

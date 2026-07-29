@@ -1,6 +1,6 @@
 import mongoose, { Schema } from 'mongoose';
 
-export type NotificationType = 'booking' | 'chat' | 'payment' | 'claim' | 'payout';
+export type NotificationType = 'booking' | 'chat' | 'payment' | 'claim' | 'payout' | 'review';
 
 export interface INotification {
   recipientId: mongoose.Types.ObjectId;
@@ -20,7 +20,7 @@ const NotificationSchema = new Schema<INotification>(
     body: { type: String, required: true, trim: true },
     type: {
       type: String,
-      enum: ['booking', 'chat', 'payment', 'claim', 'payout'],
+      enum: ['booking', 'chat', 'payment', 'claim', 'payout', 'review'],
       required: true,
       index: true,
     },

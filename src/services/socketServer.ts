@@ -57,7 +57,12 @@ export function initializeSocketServer(server: HttpServer) {
 
 export function emitToUser(
   userId: string,
-  eventName: 'bookings:changed' | 'notifications:changed' | 'claims:changed',
+  eventName:
+    | 'bookings:changed'
+    | 'notifications:changed'
+    | 'claims:changed'
+    | 'reviews:changed'
+    | 'payouts:changed',
   payload: Record<string, unknown> = {},
 ) {
   io?.to(getSocketRoom(userId)).emit(eventName, payload);
@@ -65,7 +70,12 @@ export function emitToUser(
 
 export function emitToUsers(
   userIds: string[],
-  eventName: 'bookings:changed' | 'notifications:changed' | 'claims:changed',
+  eventName:
+    | 'bookings:changed'
+    | 'notifications:changed'
+    | 'claims:changed'
+    | 'reviews:changed'
+    | 'payouts:changed',
   payload: Record<string, unknown> = {},
 ) {
   Array.from(new Set(userIds.filter(Boolean))).forEach((userId) => {

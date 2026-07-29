@@ -6,6 +6,7 @@ import Booking, {
   BookingMessageSenderRole,
   BookingStatus,
 } from '../models/Booking';
+import Review from '../models/Review';
 import User from '../models/User';
 import Vehicle, { ParishCode } from '../models/Vehicle';
 import { getDefaultApprovedPickupPointIds, normalizeApprovedPickupPointIds } from '../config/pickupPoints';
@@ -19,6 +20,13 @@ const CONTACT_PATTERN =
 const BLOCKING_STATUSES: BookingStatus[] = ['Pending', 'Confirmed', 'Active'];
 const OWNER_MUTABLE_STATUSES: BookingStatus[] = ['Confirmed', 'Cancelled'];
 const CONTACT_FLAG_THRESHOLD = 3;
+const REVIEW_TAGS = [
+  'Clean vehicle',
+  'Smooth pickup',
+  'Great communication',
+  'Accurate listing',
+  'Would rent again',
+];
 const PARISH_CODES = ['KIN', 'STA', 'STT', 'POR', 'SMY', 'SAN', 'TRL', 'SJM', 'HAN', 'WES', 'SEL', 'MAN', 'CLA', 'SCA'] as const;
 const PARISH_ALIASES: Record<ParishCode, string[]> = {
   KIN: ['kingston', 'half way tree', 'half-way tree', 'hwt'],
@@ -229,7 +237,7 @@ function serializeBookingMessage(message: any) {
   };
 }
 
-function serializeBooking(booking: any) {
+function serializeBooking(booking: any, reviewedByMe = false) {
   const vehicle =
     booking.vehicleId &&
     typeof booking.vehicleId === 'object' &&
@@ -283,8 +291,24 @@ function serializeBooking(booking: any) {
           ? booking.moderation.flaggedForReviewAt.toISOString()
           : booking.moderation?.flaggedForReviewAt ?? undefined,
     },
+    reviewedByMe,
     createdAt: booking.createdAt,
     updatedAt: booking.updatedAt,
+  };
+}
+
+function serializeReview(review: any) {
+  return {
+    id: String(review._id),
+    bookingId: String(review.bookingId),
+    vehicleId: String(review.vehicleId),
+    reviewerId: String(review.reviewerId),
+    revieweeId: String(review.revieweeId),
+    rating: review.rating,
+    comment: review.comment ?? '',
+    tags: Array.isArray(review.tags) ? review.tags : [],
+    createdAt:
+      review.createdAt instanceof Date ? review.createdAt.toISOString() : review.createdAt,
   };
 }
 
@@ -362,7 +386,19 @@ router.get('/', authenticateJWT, async (req: AuthRequest, res, next) => {
       .populate('renterId', 'name')
       .sort({ createdAt: -1 });
 
-    res.json({ bookings: bookings.map(serializeBooking) });
+    const myReviews = await Review.find({
+      reviewerId: req.userId,
+      bookingId: { $in: bookings.map((booking) => booking._id) },
+    })
+      .select('bookingId')
+      .lean();
+    const reviewedBookingIds = new Set(myReviews.map((review) => String(review.bookingId)));
+
+    res.json({
+      bookings: bookings.map((booking) =>
+        serializeBooking(booking, reviewedBookingIds.has(String(booking._id))),
+      ),
+    });
   } catch (error) {
     next(error);
   }
@@ -744,6 +780,101 @@ router.patch('/:bookingId/status', authenticateJWT, async (req: AuthRequest, res
     res.json({
       booking: populatedBooking ? serializeBooking(populatedBooking) : serializeBooking(booking),
     });
+  } catch (error) {
+    next(error);
+  }
+});
+
+async function computeAverageRating(matchField: 'vehicleId' | 'revieweeId', targetId: string) {
+  const reviews = await Review.find({ [matchField]: targetId }).select('rating').lean();
+  const reviewCount = reviews.length;
+  const averageRating = reviewCount
+    ? reviews.reduce((sum, review) => sum + review.rating, 0) / reviewCount
+    : 0;
+
+  return { averageRating, reviewCount };
+}
+
+router.post('/:bookingId/review', authenticateJWT, async (req: AuthRequest, res, next) => {
+  try {
+    const { bookingId } = req.params;
+    const rating = Number(req.body.rating);
+    const comment = typeof req.body.comment === 'string' ? req.body.comment.trim() : '';
+    const requestedTags = Array.isArray(req.body.tags) ? req.body.tags : [];
+    const tags = requestedTags.filter(
+      (tag: unknown): tag is string => typeof tag === 'string' && REVIEW_TAGS.includes(tag),
+    );
+
+    if (!isValidObjectId(bookingId)) {
+      return res.status(400).json({ message: 'A valid booking is required' });
+    }
+
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+      return res.status(400).json({ message: 'Rating must be a whole number from 1 to 5' });
+    }
+
+    const booking = await Booking.findById(bookingId);
+    if (!booking) {
+      return res.status(404).json({ message: 'Booking not found' });
+    }
+
+    const ownerId = String(booking.ownerId);
+    const renterId = String(booking.renterId);
+    const isOwner = ownerId === req.userId;
+    const isRenter = renterId === req.userId;
+
+    if (!isOwner && !isRenter) {
+      return res.status(403).json({ message: 'You are not part of this booking' });
+    }
+
+    const resolvedStatus = deriveBookingStatus(booking.status, booking.startDate, booking.endDate);
+    if (resolvedStatus !== 'Completed') {
+      return res.status(400).json({
+        message: 'Reviews can only be submitted after the trip is completed',
+      });
+    }
+
+    const existingReview = await Review.findOne({ bookingId, reviewerId: req.userId }).lean();
+    if (existingReview) {
+      return res.status(409).json({ message: 'You already reviewed this booking' });
+    }
+
+    const revieweeId = isOwner ? renterId : ownerId;
+
+    const review = await Review.create({
+      bookingId: booking._id,
+      vehicleId: booking.vehicleId,
+      reviewerId: req.userId,
+      revieweeId,
+      rating,
+      comment,
+      tags,
+    });
+
+    const [vehicleRating, revieweeRating] = await Promise.all([
+      computeAverageRating('vehicleId', String(booking.vehicleId)),
+      computeAverageRating('revieweeId', revieweeId),
+    ]);
+    await Promise.all([
+      Vehicle.findByIdAndUpdate(booking.vehicleId, vehicleRating),
+      User.findByIdAndUpdate(revieweeId, revieweeRating),
+    ]);
+
+    await createStoredNotification({
+      recipientId: revieweeId,
+      bookingId: String(booking._id),
+      title: 'New review received',
+      body: `${isOwner ? booking.ownerNameSnapshot : booking.renterNameSnapshot} left a ${rating}-star review for ${booking.vehicleTitleSnapshot}.`,
+      type: 'review',
+    });
+
+    emitToUsers([ownerId, renterId], 'reviews:changed', {
+      bookingId: String(booking._id),
+      vehicleId: String(booking.vehicleId),
+      event: 'created',
+    });
+
+    res.status(201).json({ review: serializeReview(review) });
   } catch (error) {
     next(error);
   }

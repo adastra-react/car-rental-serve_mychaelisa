@@ -9,6 +9,8 @@ import authRoutes from './routes/auth';
 import bookingRoutes from './routes/bookings';
 import damageClaimRoutes from './routes/damageClaims';
 import notificationRoutes from './routes/notifications';
+import payoutRoutes from './routes/payouts';
+import pickupPointRoutes from './routes/pickupPoints';
 import { initializeSocketServer } from './services/socketServer';
 import vehicleRoutes from './routes/vehicles';
 
@@ -36,6 +38,8 @@ app.use('/auth', authRoutes);
 app.use('/bookings', bookingRoutes);
 app.use('/damage-claims', damageClaimRoutes);
 app.use('/notifications', notificationRoutes);
+app.use('/payouts', payoutRoutes);
+app.use('/pickup-points', pickupPointRoutes);
 app.use('/vehicles', vehicleRoutes);
 
 app.get('/health', (_req, res) => {

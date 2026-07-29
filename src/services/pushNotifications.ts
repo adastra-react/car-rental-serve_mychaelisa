@@ -2,7 +2,7 @@ import https from 'https';
 import User, { IUser } from '../models/User';
 import { emitToUser } from './socketServer';
 
-type AppNotificationType = 'booking' | 'chat' | 'payment' | 'claim' | 'payout';
+type AppNotificationType = 'booking' | 'chat' | 'payment' | 'claim' | 'payout' | 'review';
 
 type CreateStoredNotificationParams = {
   recipientId: string;

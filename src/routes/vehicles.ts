@@ -2,6 +2,7 @@ import express from 'express';
 import { isValidObjectId } from 'mongoose';
 import multer from 'multer';
 import { deleteStoredFile, getUploadStorage, storeUploadedFile } from '../config/cloudinary';
+import { getDefaultApprovedPickupPointIds, normalizeApprovedPickupPointIds } from '../config/pickupPoints';
 import { authenticateJWT, AuthRequest } from '../middleware/auth';
 import Vehicle, { ListingStatus, ParishCode, VehicleCondition } from '../models/Vehicle';
 
@@ -56,6 +57,7 @@ type VehiclePayload = {
   chassis: string;
   engine: string;
   parishCode: ParishCode;
+  approvedPickupPointIds: string[];
   location: string;
   description: string;
   dailyRate: number;
@@ -194,6 +196,25 @@ function getNormalizedParishCode(vehicle: { parishCode?: ParishCode | null; loca
   return vehicle.parishCode ?? inferredParishCode;
 }
 
+function getVehicleApprovedPickupPointIds(vehicle: {
+  parishCode?: ParishCode | null;
+  location: string;
+  approvedPickupPointIds?: string[] | null;
+}) {
+  const normalizedParishCode = getNormalizedParishCode(vehicle);
+
+  if (!normalizedParishCode) {
+    return Array.isArray(vehicle.approvedPickupPointIds)
+      ? vehicle.approvedPickupPointIds
+      : [];
+  }
+
+  return normalizeApprovedPickupPointIds(
+    normalizedParishCode,
+    vehicle.approvedPickupPointIds ?? getDefaultApprovedPickupPointIds(normalizedParishCode),
+  );
+}
+
 function serializeVehicle(vehicle: any) {
   const owner = vehicle.ownerId && typeof vehicle.ownerId === 'object' && '_id' in vehicle.ownerId
     ? vehicle.ownerId
@@ -218,6 +239,7 @@ function serializeVehicle(vehicle: any) {
     chassis: vehicle.chassis,
     engine: vehicle.engine,
     parishCode: getNormalizedParishCode(vehicle),
+    approvedPickupPointIds: getVehicleApprovedPickupPointIds(vehicle),
     location: vehicle.location,
     description: vehicle.description ?? '',
     dailyRate: vehicle.dailyRate,
@@ -284,6 +306,11 @@ function buildVehiclePayload(body: any) {
     return { error: blockedDatesResult.error };
   }
 
+  const approvedPickupPointIds = normalizeApprovedPickupPointIds(
+    parishCode as ParishCode,
+    body.approvedPickupPointIds,
+  );
+
   return {
     payload: {
       make: String(body.make).trim(),
@@ -301,6 +328,7 @@ function buildVehiclePayload(body: any) {
       chassis: String(body.chassis).trim().toUpperCase(),
       engine: String(body.engine).trim().toUpperCase(),
       parishCode: parishCode as ParishCode,
+      approvedPickupPointIds,
       location: String(body.location).trim(),
       description: String(body.description ?? '').trim(),
       dailyRate,

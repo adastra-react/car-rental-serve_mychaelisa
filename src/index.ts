@@ -1,4 +1,5 @@
 import path from 'path';
+import http from 'http';
 import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
@@ -6,12 +7,15 @@ import { connectDB, getDBStatus } from './config/db';
 import { configureCloudinary, shouldUseCloudinary } from './config/cloudinary';
 import authRoutes from './routes/auth';
 import bookingRoutes from './routes/bookings';
+import damageClaimRoutes from './routes/damageClaims';
 import notificationRoutes from './routes/notifications';
+import { initializeSocketServer } from './services/socketServer';
 import vehicleRoutes from './routes/vehicles';
 
 dotenv.config();
 
 const app = express();
+const server = http.createServer(app);
 app.use(cors());
 app.use(express.json());
 
@@ -30,6 +34,7 @@ if (shouldUseCloudinary()) {
 app.use('/uploads', express.static(path.join(process.cwd(), 'uploads')));
 app.use('/auth', authRoutes);
 app.use('/bookings', bookingRoutes);
+app.use('/damage-claims', damageClaimRoutes);
 app.use('/notifications', notificationRoutes);
 app.use('/vehicles', vehicleRoutes);
 
@@ -48,6 +53,8 @@ app.use((err: any, _req: express.Request, res: express.Response, _next: express.
 });
 
 const port = Number(process.env.PORT) || 3000;
-app.listen(port, () => {
+initializeSocketServer(server);
+
+server.listen(port, () => {
   console.log(`Server listening on http://localhost:${port}`);
 });

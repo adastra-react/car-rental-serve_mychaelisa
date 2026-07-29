@@ -22,6 +22,12 @@ export interface IUser extends Document {
     public_id: string;
     label?: string;
   }>;
+  pushTokens?: string[];
+  notificationPreferences?: {
+    bookingUpdates: boolean;
+    chatMessages: boolean;
+    paymentAndClaims: boolean;
+  };
   createdAt: Date;
   updatedAt: Date;
 }
@@ -52,6 +58,15 @@ const UserSchema: Schema = new Schema(
         label: String,
       },
     ],
+    pushTokens: {
+      type: [String],
+      default: [],
+    },
+    notificationPreferences: {
+      bookingUpdates: { type: Boolean, default: true },
+      chatMessages: { type: Boolean, default: true },
+      paymentAndClaims: { type: Boolean, default: true },
+    },
   },
   { timestamps: true }
 );

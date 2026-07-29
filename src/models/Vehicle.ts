@@ -42,6 +42,7 @@ export interface IVehicle {
   chassis: string;
   engine: string;
   parishCode?: ParishCode | null;
+  approvedPickupPointIds: string[];
   location: string;
   description?: string;
   dailyRate: number;
@@ -87,6 +88,10 @@ const VehicleSchema = new Schema<IVehicle>(
       enum: ['KIN', 'STA', 'STT', 'POR', 'SMY', 'SAN', 'TRL', 'SJM', 'HAN', 'WES', 'SEL', 'MAN', 'CLA', 'SCA'],
       default: null,
       index: true,
+    },
+    approvedPickupPointIds: {
+      type: [String],
+      default: [],
     },
     location: { type: String, required: true, trim: true },
     description: { type: String, default: '', trim: true },

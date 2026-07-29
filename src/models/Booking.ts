@@ -18,6 +18,13 @@ export interface IBookingMessage {
   createdAt: Date;
 }
 
+export interface IBookingModeration {
+  blockedContactAttempts: number;
+  lastBlockedContactAt?: Date | null;
+  flaggedForReview: boolean;
+  flaggedForReviewAt?: Date | null;
+}
+
 export interface IBooking {
   vehicleId: mongoose.Types.ObjectId;
   ownerId: mongoose.Types.ObjectId;
@@ -36,6 +43,7 @@ export interface IBooking {
   renterNameSnapshot: string;
   notes: string;
   messages: IBookingMessage[];
+  moderation: IBookingModeration;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -57,6 +65,16 @@ const BookingMessageSchema = new Schema<IBookingMessage>(
     createdAt: { type: Date, default: Date.now },
   },
   { _id: true },
+);
+
+const BookingModerationSchema = new Schema<IBookingModeration>(
+  {
+    blockedContactAttempts: { type: Number, default: 0, min: 0 },
+    lastBlockedContactAt: { type: Date, default: null },
+    flaggedForReview: { type: Boolean, default: false },
+    flaggedForReviewAt: { type: Date, default: null },
+  },
+  { _id: false },
 );
 
 const BookingSchema = new Schema<IBooking>(
@@ -99,6 +117,15 @@ const BookingSchema = new Schema<IBooking>(
     messages: {
       type: [BookingMessageSchema],
       default: [],
+    },
+    moderation: {
+      type: BookingModerationSchema,
+      default: () => ({
+        blockedContactAttempts: 0,
+        lastBlockedContactAt: null,
+        flaggedForReview: false,
+        flaggedForReviewAt: null,
+      }),
     },
   },
   { timestamps: true },

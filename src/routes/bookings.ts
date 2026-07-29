@@ -6,9 +6,11 @@ import Booking, {
   BookingMessageSenderRole,
   BookingStatus,
 } from '../models/Booking';
-import Notification from '../models/Notification';
 import User from '../models/User';
-import Vehicle from '../models/Vehicle';
+import Vehicle, { ParishCode } from '../models/Vehicle';
+import { getDefaultApprovedPickupPointIds, normalizeApprovedPickupPointIds } from '../config/pickupPoints';
+import { createStoredNotification } from '../services/pushNotifications';
+import { emitToUsers } from '../services/socketServer';
 
 const router = express.Router();
 const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -16,6 +18,35 @@ const CONTACT_PATTERN =
   /(?:\+?\d[\d\s\-()]{6,}\d)|(?:[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})|(?:instagram|ig|whatsapp|telegram|snapchat|facebook)|(?:@[\w.]{3,})/i;
 const BLOCKING_STATUSES: BookingStatus[] = ['Pending', 'Confirmed', 'Active'];
 const OWNER_MUTABLE_STATUSES: BookingStatus[] = ['Confirmed', 'Cancelled'];
+const CONTACT_FLAG_THRESHOLD = 3;
+const PARISH_CODES = ['KIN', 'STA', 'STT', 'POR', 'SMY', 'SAN', 'TRL', 'SJM', 'HAN', 'WES', 'SEL', 'MAN', 'CLA', 'SCA'] as const;
+const PARISH_ALIASES: Record<ParishCode, string[]> = {
+  KIN: ['kingston', 'half way tree', 'half-way tree', 'hwt'],
+  STA: ['st andrew', 'st. andrew', 'new kingston', 'constant spring'],
+  STT: ['st thomas', 'st. thomas'],
+  POR: ['portland'],
+  SMY: ['st mary', 'st. mary'],
+  SAN: ['st ann', 'st. ann', 'ocho rios', 'ochi', 'island village'],
+  TRL: ['trelawny'],
+  SJM: [
+    'st james',
+    'st. james',
+    'montego bay',
+    'mobay',
+    'mo bay',
+    'mbj',
+    'donald sangster airport',
+    'sangster',
+    'fairview shopping centre',
+    'west village',
+  ],
+  HAN: ['hanover'],
+  WES: ['westmoreland', 'negril'],
+  SEL: ['st elizabeth', 'st. elizabeth'],
+  MAN: ['manchester'],
+  CLA: ['clarendon'],
+  SCA: ['st catherine', 'st. catherine', 'portmore'],
+};
 
 type CreateBookingPayload = {
   vehicleId: string;
@@ -90,6 +121,75 @@ function getBookingDates(startDate: string, endDate: string) {
   }
 
   return dates;
+}
+
+function normalizeGeoLookup(value: string) {
+  return value
+    .toLowerCase()
+    .replace(/[.,]/g, '')
+    .replace(/[-/]/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function inferParishCodeFromLocation(location: string) {
+  const normalized = normalizeGeoLookup(location);
+  const suffix = normalized
+    .split(',')
+    .map((segment) => segment.trim())
+    .filter(Boolean)
+    .slice(-2);
+  const suffixText = suffix.join(' ');
+
+  const suffixMatch = PARISH_CODES.find((code) =>
+    PARISH_ALIASES[code].some((alias) =>
+      suffixText.includes(normalizeGeoLookup(alias)),
+    ),
+  );
+
+  if (suffixMatch) {
+    return suffixMatch;
+  }
+
+  return (
+    PARISH_CODES.find((code) =>
+      PARISH_ALIASES[code].some((alias) =>
+        normalized.includes(normalizeGeoLookup(alias)),
+      ),
+    ) ?? null
+  );
+}
+
+function normalizeBookingVehicleParish(vehicle: {
+  parishCode?: ParishCode | null;
+  location: string;
+}) {
+  const inferredParishCode = inferParishCodeFromLocation(vehicle.location);
+
+  if (vehicle.parishCode && inferredParishCode && vehicle.parishCode !== inferredParishCode) {
+    return inferredParishCode;
+  }
+
+  return vehicle.parishCode ?? inferredParishCode;
+}
+
+function getVehicleApprovedPickupPointIds(vehicle: {
+  parishCode?: ParishCode | null;
+  location: string;
+  approvedPickupPointIds?: string[] | null;
+}) {
+  const normalizedParishCode = normalizeBookingVehicleParish(vehicle);
+
+  if (!normalizedParishCode) {
+    return Array.isArray(vehicle.approvedPickupPointIds)
+      ? vehicle.approvedPickupPointIds
+      : [];
+  }
+
+  return normalizeApprovedPickupPointIds(
+    normalizedParishCode,
+    vehicle.approvedPickupPointIds ?? getDefaultApprovedPickupPointIds(normalizedParishCode),
+  );
 }
 
 function deriveBookingStatus(
@@ -171,6 +271,18 @@ function serializeBooking(booking: any) {
     messages: Array.isArray(booking.messages)
       ? booking.messages.map(serializeBookingMessage)
       : [],
+    moderation: {
+      blockedContactAttempts: booking.moderation?.blockedContactAttempts ?? 0,
+      lastBlockedContactAt:
+        booking.moderation?.lastBlockedContactAt instanceof Date
+          ? booking.moderation.lastBlockedContactAt.toISOString()
+          : booking.moderation?.lastBlockedContactAt ?? undefined,
+      flaggedForReview: Boolean(booking.moderation?.flaggedForReview),
+      flaggedForReviewAt:
+        booking.moderation?.flaggedForReviewAt instanceof Date
+          ? booking.moderation.flaggedForReviewAt.toISOString()
+          : booking.moderation?.flaggedForReviewAt ?? undefined,
+    },
     createdAt: booking.createdAt,
     updatedAt: booking.updatedAt,
   };
@@ -196,23 +308,6 @@ async function findConflictingBooking(
   return Booking.findOne(query).lean();
 }
 
-async function createNotification(params: {
-  recipientId: string;
-  bookingId?: string;
-  title: string;
-  body: string;
-  type: 'booking' | 'chat' | 'payment' | 'claim' | 'payout';
-}) {
-  await Notification.create({
-    recipientId: params.recipientId,
-    bookingId: params.bookingId ?? null,
-    title: params.title,
-    body: params.body,
-    type: params.type,
-    unread: true,
-  });
-}
-
 function appendBookingMessage(
   booking: any,
   senderRole: BookingMessageSenderRole,
@@ -225,6 +320,36 @@ function appendBookingMessage(
     body,
     createdAt: new Date(),
   });
+}
+
+function registerBlockedContactAttempt(booking: any) {
+  const nextAttemptCount = (booking.moderation?.blockedContactAttempts ?? 0) + 1;
+  const wasFlagged = Boolean(booking.moderation?.flaggedForReview);
+  const shouldFlag = nextAttemptCount >= CONTACT_FLAG_THRESHOLD;
+  const now = new Date();
+
+  booking.moderation = {
+    blockedContactAttempts: nextAttemptCount,
+    lastBlockedContactAt: now,
+    flaggedForReview: shouldFlag,
+    flaggedForReviewAt:
+      shouldFlag && !wasFlagged
+        ? now
+        : booking.moderation?.flaggedForReviewAt ?? null,
+  };
+
+  const warningMessage = shouldFlag
+    ? 'Phone numbers, emails, and social handles are not allowed in chat. This thread has been flagged for review.'
+    : 'Phone numbers, emails, and social handles are not allowed in chat. Please keep communication inside the app.';
+
+  appendBookingMessage(
+    booking,
+    'system',
+    'blocked-contact',
+    warningMessage,
+  );
+
+  return warningMessage;
 }
 
 router.get('/', authenticateJWT, async (req: AuthRequest, res, next) => {
@@ -296,6 +421,16 @@ router.post('/', authenticateJWT, async (req: AuthRequest, res, next) => {
         .json({ message: 'You cannot book your own vehicle listing' });
     }
 
+    const approvedPickupPointIds = getVehicleApprovedPickupPointIds(vehicle);
+    if (
+      !approvedPickupPointIds.includes(pickupPointId.trim()) ||
+      !approvedPickupPointIds.includes(dropoffPointId.trim())
+    ) {
+      return res.status(400).json({
+        message: 'Choose pickup and drop-off points approved for this vehicle.',
+      });
+    }
+
     const renter = await User.findById(req.userId).select('name email');
     if (!renter) {
       return res.status(404).json({ message: 'Renter account not found' });
@@ -360,14 +495,14 @@ router.post('/', authenticateJWT, async (req: AuthRequest, res, next) => {
     });
 
     await Promise.all([
-      createNotification({
+      createStoredNotification({
         recipientId: String(vehicle.ownerId),
         bookingId: String(booking._id),
         title: 'New booking request',
         body: `${booking.vehicleTitleSnapshot} was requested for ${startDate} to ${endDate}.`,
         type: 'booking',
       }),
-      createNotification({
+      createStoredNotification({
         recipientId: String(renter._id),
         bookingId: String(booking._id),
         title: 'Booking request sent',
@@ -375,6 +510,11 @@ router.post('/', authenticateJWT, async (req: AuthRequest, res, next) => {
         type: 'booking',
       }),
     ]);
+
+    emitToUsers([String(vehicle.ownerId), String(renter._id)], 'bookings:changed', {
+      bookingId: String(booking._id),
+      event: 'created',
+    });
 
     const populatedBooking = await Booking.findById(booking._id)
       .populate('vehicleId')
@@ -427,14 +567,14 @@ router.post('/:bookingId/messages', authenticateJWT, async (req: AuthRequest, re
       return res.status(403).json({ message: 'You are not part of this booking thread' });
     }
 
-    if (booking.status === 'Pending' && CONTACT_PATTERN.test(messageBody)) {
-      appendBookingMessage(
-        booking,
-        'system',
-        'blocked-contact',
-        'Phone numbers, emails, and social handles are blocked until a booking is confirmed.',
-      );
+    if (CONTACT_PATTERN.test(messageBody)) {
+      const blockedAttemptMessage = registerBlockedContactAttempt(booking);
       await booking.save();
+
+      emitToUsers([ownerId, renterId], 'bookings:changed', {
+        bookingId: String(booking._id),
+        event: 'message-blocked',
+      });
 
       const populatedBooking = await Booking.findById(booking._id)
         .populate('vehicleId')
@@ -443,8 +583,7 @@ router.post('/:bookingId/messages', authenticateJWT, async (req: AuthRequest, re
 
       return res.json({
         booking: populatedBooking ? serializeBooking(populatedBooking) : serializeBooking(booking),
-        message:
-          'Phone numbers, emails, and social handles are blocked until a booking is confirmed.',
+        message: blockedAttemptMessage,
       });
     }
 
@@ -460,12 +599,17 @@ router.post('/:bookingId/messages', authenticateJWT, async (req: AuthRequest, re
     const senderName = isOwner
       ? booking.ownerNameSnapshot
       : booking.renterNameSnapshot;
-    await createNotification({
+    await createStoredNotification({
       recipientId,
       bookingId: String(booking._id),
       title: 'New booking message',
       body: `${senderName} sent a message about ${booking.vehicleTitleSnapshot}.`,
       type: 'chat',
+    });
+
+    emitToUsers([ownerId, renterId], 'bookings:changed', {
+      bookingId: String(booking._id),
+      event: 'message-created',
     });
 
     const populatedBooking = await Booking.findById(booking._id)
@@ -573,7 +717,7 @@ router.patch('/:bookingId/status', authenticateJWT, async (req: AuthRequest, res
     );
     await booking.save();
 
-    await createNotification({
+    await createStoredNotification({
       recipientId: String(booking.renterId),
       bookingId: String(booking._id),
       title:
@@ -585,6 +729,11 @@ router.patch('/:bookingId/status', authenticateJWT, async (req: AuthRequest, res
           ? `${booking.vehicleTitleSnapshot} is confirmed for ${booking.startDate} to ${booking.endDate}.`
           : `${booking.vehicleTitleSnapshot} was declined by the host.`,
       type: 'booking',
+    });
+
+    emitToUsers([String(booking.ownerId), String(booking.renterId)], 'bookings:changed', {
+      bookingId: String(booking._id),
+      event: requestedStatus === 'Confirmed' ? 'confirmed' : 'cancelled',
     });
 
     const populatedBooking = await Booking.findById(booking._id)

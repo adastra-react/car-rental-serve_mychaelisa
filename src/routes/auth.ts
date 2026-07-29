@@ -41,6 +41,11 @@ const serializeUser = (user: any) => ({
   bio: user.bio ?? '',
   license: serializeLicense(user.license),
   documents: user.documents ?? [],
+  notificationPreferences: {
+    bookingUpdates: user.notificationPreferences?.bookingUpdates ?? true,
+    chatMessages: user.notificationPreferences?.chatMessages ?? true,
+    paymentAndClaims: user.notificationPreferences?.paymentAndClaims ?? true,
+  },
   createdAt: user.createdAt,
   updatedAt: user.updatedAt,
 });

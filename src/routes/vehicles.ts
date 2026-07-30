@@ -4,6 +4,7 @@ import multer from 'multer';
 import { deleteStoredFile, getUploadStorage, storeUploadedFile } from '../config/cloudinary';
 import { getDefaultApprovedPickupPointIds, normalizeApprovedPickupPointIds } from '../config/pickupPoints';
 import { authenticateJWT, AuthRequest } from '../middleware/auth';
+import Review from '../models/Review';
 import Vehicle, { ListingStatus, ParishCode, VehicleCondition } from '../models/Vehicle';
 
 const router = express.Router();
@@ -224,6 +225,8 @@ function serializeVehicle(vehicle: any) {
     id: String(vehicle._id),
     ownerId: String(owner?._id ?? vehicle.ownerId),
     ownerName: typeof owner?.name === 'string' ? owner.name : undefined,
+    ownerAverageRating: typeof owner?.averageRating === 'number' ? owner.averageRating : undefined,
+    ownerReviewCount: typeof owner?.reviewCount === 'number' ? owner.reviewCount : undefined,
     make: vehicle.make,
     model: vehicle.model,
     color: vehicle.color,
@@ -247,8 +250,31 @@ function serializeVehicle(vehicle: any) {
     status: vehicle.status,
     blockedDates: vehicle.blockedDates ?? [],
     photos: vehicle.photos ?? [],
+    averageRating: vehicle.averageRating ?? 0,
+    reviewCount: vehicle.reviewCount ?? 0,
     createdAt: vehicle.createdAt,
     updatedAt: vehicle.updatedAt,
+  };
+}
+
+function serializeReview(review: any) {
+  const reviewer =
+    review.reviewerId && typeof review.reviewerId === 'object' && '_id' in review.reviewerId
+      ? review.reviewerId
+      : null;
+
+  return {
+    id: String(review._id),
+    bookingId: String(review.bookingId),
+    vehicleId: String(review.vehicleId),
+    reviewerId: String(reviewer?._id ?? review.reviewerId),
+    reviewerName: typeof reviewer?.name === 'string' ? reviewer.name : undefined,
+    revieweeId: String(review.revieweeId),
+    rating: review.rating,
+    comment: review.comment ?? '',
+    tags: Array.isArray(review.tags) ? review.tags : [],
+    createdAt:
+      review.createdAt instanceof Date ? review.createdAt.toISOString() : review.createdAt,
   };
 }
 
@@ -342,10 +368,25 @@ function buildVehiclePayload(body: any) {
 router.get('/', async (_req, res, next) => {
   try {
     const vehicles = await Vehicle.find({ status: 'active' })
-      .populate('ownerId', 'name')
+      .populate('ownerId', 'name averageRating reviewCount')
       .sort({ updatedAt: -1 });
 
     res.json({ vehicles: vehicles.map(serializeVehicle) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/:vehicleId/reviews', async (req, res, next) => {
+  try {
+    const vehicleId = parseVehicleId(req.params.vehicleId);
+    if (!vehicleId) return res.status(400).json({ message: 'Invalid vehicle listing id' });
+
+    const reviews = await Review.find({ vehicleId })
+      .populate('reviewerId', 'name')
+      .sort({ createdAt: -1 });
+
+    res.json({ reviews: reviews.map(serializeReview) });
   } catch (err) {
     next(err);
   }

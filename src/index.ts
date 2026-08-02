@@ -3,7 +3,7 @@ import http from 'http';
 import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
-import { connectDB, getDBStatus } from './config/db';
+import { connectDB, getDBStatus, registerDBEventLogging } from './config/db';
 import { configureCloudinary, shouldUseCloudinary } from './config/cloudinary';
 import authRoutes from './routes/auth';
 import bookingRoutes from './routes/bookings';
@@ -20,13 +20,7 @@ const app = express();
 const server = http.createServer(app);
 app.use(cors());
 app.use(express.json());
-
-// Connect to DB
-const mongoUri = process.env.MONGODB_URI;
-connectDB(mongoUri!).catch((err) => {
-  console.error('Failed to connect to DB:', err);
-  process.exit(1);
-});
+registerDBEventLogging();
 
 // Configure Cloudinary only when explicitly enabled; otherwise use local uploads for MVP.
 if (shouldUseCloudinary()) {
@@ -57,8 +51,21 @@ app.use((err: any, _req: express.Request, res: express.Response, _next: express.
 });
 
 const port = Number(process.env.PORT) || 5001;
-initializeSocketServer(server);
 
-server.listen(port, () => {
-  console.log(`Server listening on http://localhost:${port}`);
-});
+async function startServer() {
+  const mongoUri = process.env.MONGODB_URI;
+
+  try {
+    await connectDB(mongoUri!);
+    initializeSocketServer(server);
+
+    server.listen(port, () => {
+      console.log(`Server listening on port ${port}`);
+    });
+  } catch (err) {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  }
+}
+
+void startServer();

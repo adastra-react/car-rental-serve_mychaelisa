@@ -11,7 +11,7 @@ if (!globalThis.crypto?.getRandomValues) {
 export async function connectDB(uri: string) {
   if (!uri) throw new Error('MONGODB_URI not provided');
   await mongoose.connect(uri, {
-    // useNewUrlParser and useUnifiedTopology are default in recent mongoose versions
+    serverSelectionTimeoutMS: 30000,
   });
   console.log('Connected to MongoDB');
 }
@@ -19,4 +19,22 @@ export async function connectDB(uri: string) {
 export function getDBStatus() {
   const states = ['disconnected', 'connected', 'connecting', 'disconnecting'];
   return states[mongoose.connection.readyState] ?? 'unknown';
+}
+
+export function registerDBEventLogging() {
+  mongoose.connection.on('connecting', () => {
+    console.log('MongoDB connection: connecting');
+  });
+
+  mongoose.connection.on('connected', () => {
+    console.log('MongoDB connection: connected');
+  });
+
+  mongoose.connection.on('disconnected', () => {
+    console.warn('MongoDB connection: disconnected');
+  });
+
+  mongoose.connection.on('error', (error) => {
+    console.error('MongoDB connection error:', error);
+  });
 }

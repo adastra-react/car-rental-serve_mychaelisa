@@ -1,8 +1,10 @@
 import express from 'express';
+import { isValidObjectId } from 'mongoose';
 import Booking, { BookingStatus } from '../models/Booking';
 import PayoutRequest, { PayoutRequestStatus } from '../models/PayoutRequest';
 import User from '../models/User';
 import { authenticateJWT, AuthRequest } from '../middleware/auth';
+import { requireRole } from '../middleware/roles';
 import { createStoredNotification } from '../services/pushNotifications';
 import { emitToUsers } from '../services/socketServer';
 
@@ -29,9 +31,16 @@ function getTodayIso() {
 }
 
 function serializePayout(payout: any) {
+  const owner =
+    payout.ownerId && typeof payout.ownerId === 'object' && '_id' in payout.ownerId
+      ? payout.ownerId
+      : null;
+
   return {
     id: String(payout._id),
-    ownerId: String(payout.ownerId),
+    ownerId: String(owner?._id ?? payout.ownerId),
+    ownerName: typeof owner?.name === 'string' ? owner.name : undefined,
+    ownerEmail: typeof owner?.email === 'string' ? owner.email : undefined,
     amount: payout.amount,
     status: payout.status,
     referenceNote: payout.referenceNote ?? undefined,
@@ -104,6 +113,18 @@ router.get('/', authenticateJWT, async (req: AuthRequest, res, next) => {
   }
 });
 
+router.get('/admin', authenticateJWT, requireRole(['Admin']), async (_req, res, next) => {
+  try {
+    const payouts = await PayoutRequest.find()
+      .populate('ownerId', 'name email')
+      .sort({ createdAt: -1 });
+
+    res.json({ payouts: payouts.map(serializePayout) });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.post('/', authenticateJWT, async (req: AuthRequest, res, next) => {
   try {
     const amount = Number(req.body.amount);
@@ -146,5 +167,62 @@ router.post('/', authenticateJWT, async (req: AuthRequest, res, next) => {
     next(error);
   }
 });
+
+router.patch(
+  '/:payoutId/process',
+  authenticateJWT,
+  requireRole(['Admin']),
+  async (req: AuthRequest, res, next) => {
+    try {
+      const { payoutId } = req.params;
+      const referenceNote =
+        typeof req.body.referenceNote === 'string' ? req.body.referenceNote.trim() : '';
+
+      if (!isValidObjectId(payoutId)) {
+        return res.status(400).json({ message: 'A valid payout request is required' });
+      }
+
+      const payout = await PayoutRequest.findById(payoutId);
+      if (!payout) {
+        return res.status(404).json({ message: 'Payout request not found' });
+      }
+
+      if (payout.status === 'Processed') {
+        return res.status(400).json({ message: 'This payout request has already been processed' });
+      }
+
+      payout.status = 'Processed';
+      payout.referenceNote = referenceNote || null;
+      payout.processedAt = new Date();
+      payout.processedBy = req.userId as any;
+      await payout.save();
+
+      await createStoredNotification({
+        recipientId: String(payout.ownerId),
+        title: 'Payout processed',
+        body: `Your payout of JMD ${payout.amount.toLocaleString()} has been processed${
+          referenceNote ? ` (ref: ${referenceNote})` : ''
+        }.`,
+        type: 'payout',
+      });
+
+      emitToUsers([String(payout.ownerId)], 'payouts:changed', {
+        payoutId: String(payout._id),
+        event: 'processed',
+      });
+
+      const populatedPayout = await PayoutRequest.findById(payout._id).populate(
+        'ownerId',
+        'name email',
+      );
+
+      res.json({
+        payout: populatedPayout ? serializePayout(populatedPayout) : serializePayout(payout),
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
 
 export default router;

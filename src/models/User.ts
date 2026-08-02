@@ -2,11 +2,13 @@ import mongoose, { Schema, Document } from 'mongoose';
 
 export type Role = 'Owner' | 'Renter' | 'Admin';
 export type LicenseStatus = 'pending' | 'verified' | 'rejected';
+export type AccountStatus = 'active' | 'suspended' | 'banned';
 
 export interface IUser extends Document {
   email: string;
   passwordHash: string;
   role: Role;
+  accountStatus: AccountStatus;
   name?: string;
   phone?: string;
   bio?: string;
@@ -39,6 +41,11 @@ const UserSchema: Schema = new Schema(
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
     passwordHash: { type: String, required: true },
     role: { type: String, enum: ['Owner', 'Renter', 'Admin'], default: 'Renter' },
+    accountStatus: {
+      type: String,
+      enum: ['active', 'suspended', 'banned'],
+      default: 'active',
+    },
     name: { type: String },
     phone: { type: String },
     bio: { type: String },

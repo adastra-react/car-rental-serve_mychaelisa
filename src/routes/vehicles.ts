@@ -4,11 +4,13 @@ import multer from 'multer';
 import { deleteStoredFile, getUploadStorage, storeUploadedFile } from '../config/cloudinary';
 import { getDefaultApprovedPickupPointIds, normalizeApprovedPickupPointIds } from '../config/pickupPoints';
 import { authenticateJWT, AuthRequest } from '../middleware/auth';
+import { requireRole } from '../middleware/roles';
 import Review from '../models/Review';
 import Vehicle, { ListingStatus, ParishCode, VehicleCondition } from '../models/Vehicle';
 
 const router = express.Router();
 const LISTING_STATUSES = ['draft', 'active', 'inactive'] as const;
+const ADMIN_MUTABLE_STATUSES = ['active', 'inactive', 'removed'] as const;
 const MAX_LISTING_PHOTOS = 8;
 const MAX_UPLOAD_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 const BLOCKED_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -225,6 +227,7 @@ function serializeVehicle(vehicle: any) {
     id: String(vehicle._id),
     ownerId: String(owner?._id ?? vehicle.ownerId),
     ownerName: typeof owner?.name === 'string' ? owner.name : undefined,
+    ownerEmail: typeof owner?.email === 'string' ? owner.email : undefined,
     ownerAverageRating: typeof owner?.averageRating === 'number' ? owner.averageRating : undefined,
     ownerReviewCount: typeof owner?.reviewCount === 'number' ? owner.reviewCount : undefined,
     make: vehicle.make,
@@ -401,6 +404,17 @@ router.get('/mine', authenticateJWT, async (req: AuthRequest, res, next) => {
   }
 });
 
+router.get('/admin', authenticateJWT, requireRole(['Admin']), async (_req, res, next) => {
+  try {
+    const vehicles = await Vehicle.find()
+      .populate('ownerId', 'name email')
+      .sort({ updatedAt: -1 });
+    res.json({ vehicles: vehicles.map(serializeVehicle) });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/', authenticateJWT, async (req: AuthRequest, res, next) => {
   try {
     const { payload, error } = buildVehiclePayload(req.body);
@@ -460,6 +474,34 @@ router.patch('/:vehicleId/status', authenticateJWT, async (req: AuthRequest, res
     next(err);
   }
 });
+
+router.patch(
+  '/:vehicleId/admin-status',
+  authenticateJWT,
+  requireRole(['Admin']),
+  async (req: AuthRequest, res, next) => {
+    try {
+      const vehicleId = parseVehicleId(req.params.vehicleId);
+      if (!vehicleId) return res.status(400).json({ message: 'Invalid vehicle listing id' });
+
+      const status = typeof req.body.status === 'string' ? req.body.status.trim().toLowerCase() : '';
+      if (!ADMIN_MUTABLE_STATUSES.includes(status as typeof ADMIN_MUTABLE_STATUSES[number])) {
+        return res.status(400).json({ message: 'Status must be active, inactive, or removed' });
+      }
+
+      const vehicle = await Vehicle.findByIdAndUpdate(
+        vehicleId,
+        { status },
+        { returnDocument: 'after', runValidators: true },
+      ).populate('ownerId', 'name email');
+
+      if (!vehicle) return res.status(404).json({ message: 'Vehicle listing not found' });
+      res.json({ vehicle: serializeVehicle(vehicle) });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
 
 router.patch('/:vehicleId/availability', authenticateJWT, async (req: AuthRequest, res, next) => {
   try {

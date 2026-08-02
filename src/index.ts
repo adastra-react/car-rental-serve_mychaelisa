@@ -56,7 +56,7 @@ app.use((err: any, _req: express.Request, res: express.Response, _next: express.
   res.status(err.status || 500).json({ message: err.message || 'Internal Server Error' });
 });
 
-const port = Number(process.env.PORT) || 3000;
+const port = Number(process.env.PORT) || 5001;
 initializeSocketServer(server);
 
 server.listen(port, () => {

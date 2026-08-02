@@ -62,7 +62,8 @@ export function emitToUser(
     | 'notifications:changed'
     | 'claims:changed'
     | 'reviews:changed'
-    | 'payouts:changed',
+    | 'payouts:changed'
+    | 'user:changed',
   payload: Record<string, unknown> = {},
 ) {
   io?.to(getSocketRoom(userId)).emit(eventName, payload);
@@ -75,7 +76,8 @@ export function emitToUsers(
     | 'notifications:changed'
     | 'claims:changed'
     | 'reviews:changed'
-    | 'payouts:changed',
+    | 'payouts:changed'
+    | 'user:changed',
   payload: Record<string, unknown> = {},
 ) {
   Array.from(new Set(userIds.filter(Boolean))).forEach((userId) => {

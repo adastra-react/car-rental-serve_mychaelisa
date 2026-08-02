@@ -2,14 +2,17 @@ import express from 'express';
 import bcrypt from 'bcrypt';
 import multer from 'multer';
 import { deleteStoredFile, getUploadStorage, storeUploadedFile } from '../config/cloudinary';
-import { Role, User } from '../models/User';
+import { AccountStatus, Role, User } from '../models/User';
 import { signJwt } from '../utils/jwt';
 import { authenticateJWT, AuthRequest } from '../middleware/auth';
 import { requireRole } from '../middleware/roles';
+import { createStoredNotification } from '../services/pushNotifications';
+import { emitToUser } from '../services/socketServer';
 
 const router = express.Router();
 const PUBLIC_ROLES: Role[] = ['Owner', 'Renter'];
 const LICENSE_STATUSES = ['pending', 'verified', 'rejected'] as const;
+const ACCOUNT_STATUSES: AccountStatus[] = ['active', 'suspended', 'banned'];
 const uploadSingle = (fieldName: string) => (
   req: express.Request,
   res: express.Response,
@@ -36,6 +39,7 @@ const serializeUser = (user: any) => ({
   id: String(user._id),
   email: user.email,
   role: user.role,
+  accountStatus: user.accountStatus ?? 'active',
   name: user.name ?? '',
   phone: user.phone ?? '',
   bio: user.bio ?? '',
@@ -84,6 +88,12 @@ router.post('/login', async (req, res, next) => {
     if (!user) return res.status(401).json({ message: 'Invalid credentials' });
     const ok = await bcrypt.compare(password, user.passwordHash);
     if (!ok) return res.status(401).json({ message: 'Invalid credentials' });
+    if (user.accountStatus === 'banned') {
+      return res.status(403).json({ message: 'This account has been banned' });
+    }
+    if (user.accountStatus === 'suspended') {
+      return res.status(403).json({ message: 'This account is currently suspended' });
+    }
     const token = signJwt({ id: user._id });
     res.json({ token, user: serializeUser(user) });
   } catch (err) {
@@ -175,6 +185,26 @@ router.patch('/license-status/:userId', authenticateJWT, requireRole(['Admin']),
     ).select('-passwordHash');
 
     if (!user) return res.status(404).json({ message: 'User or uploaded license not found' });
+
+    if (status === 'verified' || status === 'rejected') {
+      createStoredNotification({
+        recipientId: String(user._id),
+        title: 'License review update',
+        body:
+          status === 'verified'
+            ? "Your driver's license has been verified."
+            : `Your driver's license was not approved: ${update['license.rejectionReason']}`,
+        type: 'account',
+      }).catch((error) => {
+        console.error('Failed to notify user of license decision:', error);
+      });
+    }
+
+    emitToUser(String(user._id), 'user:changed', {
+      reason: 'license-status',
+      user: serializeUser(user),
+    });
+
     res.json({ user: serializeUser(user) });
   } catch (err) {
     next(err);
@@ -247,5 +277,33 @@ router.get('/users', authenticateJWT, requireRole(['Admin']), async (_req, res, 
     next(err);
   }
 });
+
+router.patch(
+  '/users/:userId/status',
+  authenticateJWT,
+  requireRole(['Admin']),
+  async (req: AuthRequest, res, next) => {
+    try {
+      const { userId } = req.params;
+      const accountStatus =
+        typeof req.body.accountStatus === 'string' ? req.body.accountStatus : '';
+
+      if (!ACCOUNT_STATUSES.includes(accountStatus as AccountStatus)) {
+        return res.status(400).json({ message: 'A valid account status is required' });
+      }
+
+      const user = await User.findByIdAndUpdate(
+        userId,
+        { accountStatus },
+        { returnDocument: 'after' },
+      ).select('-passwordHash');
+
+      if (!user) return res.status(404).json({ message: 'User not found' });
+      res.json({ user: serializeUser(user) });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
 
 export default router;

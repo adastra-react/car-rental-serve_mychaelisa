@@ -1,6 +1,6 @@
 import mongoose, { Schema } from 'mongoose';
 
-export type ListingStatus = 'draft' | 'active' | 'inactive';
+export type ListingStatus = 'draft' | 'active' | 'inactive' | 'removed';
 export type VehicleCondition = 'excellent' | 'good' | 'fair';
 export type ParishCode =
   | 'KIN'
@@ -101,7 +101,7 @@ const VehicleSchema = new Schema<IVehicle>(
     weeklyRate: { type: Number, required: true, min: 0 },
     status: {
       type: String,
-      enum: ['draft', 'active', 'inactive'],
+      enum: ['draft', 'active', 'inactive', 'removed'],
       default: 'draft',
       index: true,
     },

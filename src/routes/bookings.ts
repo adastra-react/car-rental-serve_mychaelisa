@@ -1,6 +1,7 @@
 import express from 'express';
 import { isValidObjectId } from 'mongoose';
 import { authenticateJWT, AuthRequest } from '../middleware/auth';
+import { requireRole } from '../middleware/roles';
 import Booking, {
   BookingMessageKind,
   BookingMessageSenderRole,
@@ -399,6 +400,20 @@ router.get('/', authenticateJWT, async (req: AuthRequest, res, next) => {
         serializeBooking(booking, reviewedBookingIds.has(String(booking._id))),
       ),
     });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get('/admin', authenticateJWT, requireRole(['Admin']), async (_req, res, next) => {
+  try {
+    const bookings = await Booking.find()
+      .populate('vehicleId')
+      .populate('ownerId', 'name')
+      .populate('renterId', 'name')
+      .sort({ createdAt: -1 });
+
+    res.json({ bookings: bookings.map((booking) => serializeBooking(booking)) });
   } catch (error) {
     next(error);
   }
